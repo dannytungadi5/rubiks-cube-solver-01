@@ -1,0 +1,87 @@
+// rubiks-cube-solver-01 entry: Kociemba two-phase (cube.mjs / twophase.mjs, cubejs 1.3.2, MIT — see NOTICE) driven
+// harder than the house baseline: instead of the first solution of one view, each cube is searched in four views —
+// the cube itself, its inverse, its left-right mirror and the mirror's inverse — with a fixed node budget per view,
+// and the shortest solution found in any view is the answer. Deterministic: the search counts nodes, never the
+// clock, so two runs write the same bytes.
+//
+// The inverse view: if moves M solve the inverse cube, the inverse of M solves the cube. The mirror view: the
+// cube's left-right mirror image (its facelet string mirrored and the R/L colours relabelled, keeping the centres
+// fixed); a move mirrors by swapping R<->L and reversing quarter turns, and if M solves the mirror, its mirror
+// solves the cube. Both are exact symmetries, so every answer is checked against the cube before it is written.
+
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Cube, moveName } from './cube.mjs';
+import { initTables, solve } from './twophase.mjs';
+
+const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
+const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+const NODES_PER_VIEW = 20000000;
+
+const FLIP = [2, 1, 0, 5, 4, 3, 8, 7, 6];
+
+/** The cube's left-right mirror image as a facelet string (positions mirrored, R/L colours relabelled). */
+function mirrorFacelets(s) {
+  const out = new Array(54);
+  for (const face of [0, 2, 3, 5]) for (let i = 0; i < 9; i++) out[9 * face + i] = s[9 * face + FLIP[i]];
+  for (let i = 0; i < 9; i++) {
+    out[9 * 1 + i] = s[9 * 4 + FLIP[i]];
+    out[9 * 4 + i] = s[9 * 1 + FLIP[i]];
+  }
+  return out.join('').replace(/[RL]/g, (ch) => (ch === 'R' ? 'L' : 'R'));
+}
+
+/** A move mirrored: U->U, R<->L, F->F, D->D, B->B, quarter turns reversed. */
+const MFACE = [0, 4, 2, 3, 1, 5];
+const mirrorMove = (m) => MFACE[(m / 3) | 0] * 3 + (m % 3 === 0 ? 2 : m % 3 === 2 ? 0 : 1);
+
+/** The inverse of a cube in cubie form. */
+function inverseCube(c) {
+  const inv = new Cube();
+  for (let i = 0; i < 8; i++) {
+    inv.cp[c.cp[i]] = i;
+    inv.co[c.cp[i]] = (3 - c.co[i]) % 3;
+  }
+  for (let i = 0; i < 12; i++) {
+    inv.ep[c.ep[i]] = i;
+    inv.eo[c.ep[i]] = (2 - c.eo[i]) % 2;
+  }
+  return inv;
+}
+
+/** The inverse of a move list: reversed, quarter turns reversed. */
+const inverseMoves = (moves) =>
+  moves.slice().reverse().map((m) => ((m / 3) | 0) * 3 + (m % 3 === 0 ? 2 : m % 3 === 2 ? 0 : 1));
+
+/** The views a cube is searched in, each with the map taking a solution of the view back to one of the cube. */
+function views(cube) {
+  const inv = inverseCube(cube);
+  const mir = Cube.fromFacelets(mirrorFacelets(cube.toFacelets()));
+  const mirInv = inverseCube(mir);
+  return [
+    { cube, back: (m) => m },
+    { cube: inv, back: (m) => inverseMoves(m) },
+    { cube: mir, back: (m) => m.map(mirrorMove) },
+    { cube: mirInv, back: (m) => inverseMoves(m.map(mirrorMove)) },
+  ];
+}
+
+initTables();
+for (const id of readdirSync(I).sort()) {
+  const cube = Cube.fromFacelets(readFileSync(join(I, id, 'cube.txt'), 'utf8').trim());
+  if (cube === null) throw new Error(`${id}/cube.txt names no cube`);
+  let best = null;
+  for (const view of views(cube)) {
+    const maxLength = best === null ? 22 : best.length - 1;
+    if (maxLength < 1) break;
+    const { moves } = solve(view.cube.clone(), { maxLength, nodes: NODES_PER_VIEW, first: best === null });
+    if (moves !== null && (best === null || moves.length < best.length)) {
+      const back = view.back(moves);
+      if (cube.clone().apply(back).isSolved()) best = back;
+    }
+  }
+  if (best === null) throw new Error(`${id}: no solution found`);
+  mkdirSync(join(O, id), { recursive: true });
+  writeFileSync(join(O, id, 'solution.txt'), best.map(moveName).join(' ') + '\n');
+}
