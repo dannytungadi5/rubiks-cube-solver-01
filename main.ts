@@ -1,7 +1,6 @@
 // rubiks-cube-solver-01 entry v2: Kociemba two-phase (cube.mjs / twophase.mjs, cubejs 1.3.2, MIT — see NOTICE)
-// searched in 96 exact views of each cube: the 24 whole-cube rotations (views.mjs: cubie-level rotation
-// transforms built from 3D geometry) times the cube itself, its inverse, its left-right mirror and the
-// mirror's inverse. Every view is an exact symmetry, so a solution of any view maps back to a solution of
+// searched in 72 exact views of each cube: the 24 whole-cube rotations (views.mjs: cubie-level rotation
+// transforms built from 3D geometry) times the cube itself, its inverse and its left-right mirror. Every view is an exact symmetry, so a solution of any view maps back to a solution of
 // the cube; the shortest solution found in any view within a fixed per-view node budget is the answer.
 // Deterministic: the search counts nodes, never the clock, so two runs write the same bytes.
 //
@@ -21,6 +20,7 @@ const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 const NODES_PER_VIEW = 1400000;
+const NODES_PER_CUBE = 70000000;
 
 const FLIP = [2, 1, 0, 5, 4, 3, 8, 7, 6];
 
@@ -66,7 +66,6 @@ function views(cube) {
     out.push({ cube: inverseCube(V), back: (m) => backMap(inverseMoves(m), rot) });
     const Vm = Cube.fromFacelets(mirrorFacelets(V.toFacelets()));
     out.push({ cube: Vm, back: (m) => backMap(m.map(mirrorMove), rot) });
-    out.push({ cube: inverseCube(Vm), back: (m) => backMap(inverseMoves(m.map(mirrorMove)), rot) });
   }
   return out;
 }
@@ -76,10 +75,13 @@ for (const id of readdirSync(I).sort().filter((d) => statSync(join(I, d)).isDire
   const cube = Cube.fromFacelets(readFileSync(join(I, id, 'cube.txt'), 'utf8').trim());
   if (cube === null) throw new Error(`${id}/cube.txt names no cube`);
   let best = null;
+  let spent = 0;
   for (const view of views(cube)) {
     const maxLength = best === null ? 22 : best.length - 1;
-    if (maxLength < 1) break;
-    const { moves } = solve(view.cube.clone(), { maxLength, nodes: NODES_PER_VIEW, first: best === null });
+    if (maxLength < 1 || spent >= NODES_PER_CUBE) break;
+    const budget = Math.min(NODES_PER_VIEW, NODES_PER_CUBE - spent);
+    const { moves, nodes } = solve(view.cube.clone(), { maxLength, nodes: budget, first: best === null });
+    spent += nodes;
     if (moves !== null && (best === null || moves.length < best.length)) {
       const back = view.back(moves);
       if (cube.clone().apply(back).isSolved()) best = back;
