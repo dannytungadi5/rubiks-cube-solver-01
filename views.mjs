@@ -42,7 +42,7 @@ function rotations() {
     for (const sy of [1,-1]) {
       const pz = 3-px-py;
       const ex=[0,0,0]; ex[px]=sx; const ey=[0,0,0]; ey[py]=sy;
-      const ez=[ey[1]*ex[2]-ey[2]*ex[1], ey[2]*ex[0]-ey[0]*ex[2], ey[0]*ex[1]-ey[1]*ex[0]]; // z = y cross x -> det +1 check below
+      const ez=[ex[1]*ey[2]-ex[2]*ey[1], ex[2]*ey[0]-ex[0]*ey[2], ex[0]*ey[1]-ex[1]*ey[0]]; // z = x cross y, right-handed
       const M=[[ex[0],ey[0],ez[0]],[ex[1],ey[1],ez[1]],[ex[2],ey[2],ez[2]]];
       const det = M[0][0]*(M[1][1]*M[2][2]-M[1][2]*M[2][1]) - M[0][1]*(M[1][0]*M[2][2]-M[1][2]*M[2][0]) + M[0][2]*(M[1][0]*M[2][1]-M[1][1]*M[2][0]);
       if (det===1) out.push(M);
@@ -61,7 +61,7 @@ function rotationCube(M) {
     const want = matVec(M, CDIR[src][0]); // image of source's slot-0 direction
     const n = CDIR[to].findIndex(d=>eq(d, want));
     if (n < 0) throw new Error('corner slot not found');
-    R.co[to] = (3 - n) % 3;
+    R.co[to] = n; // cubie slot-0 sticker lands at position slot n (toFacelets: slot n -> position slot (n+co)%3)
   }
   for (let to=0; to<12; to++) {
     const src = EPOS.findIndex(p=>eq(matVec(Mt, EPOS[to]), p));
@@ -89,13 +89,17 @@ export const ROTS = rotations().map((M)=>{
   // sigmainv[g]: face whose stickers land on face g = face with normal M^-1 * normal(g)
   const Mi = matT(M);
   const sigmainv = FN.map(n => FN.findIndex(m=>eq(matVec(Mi, n), m)));
-  return { M, R, Rinv, sigmainv };
+  const sigma = Array(6);
+  sigmainv.forEach((src, g) => { sigma[src] = g; });
+  return { M, R, Rinv, sigmainv, sigma };
 });
 
 // conjugate: V = R ∘ C ∘ Rinv
 export const conjugate = (C, rot) => mul(mul(rot.R, C), rot.Rinv);
 
-// back-map a solution of the rotated view to a solution of C
-export const backMap = (moves, rot) => moves.map(m => rot.sigmainv[(m/3)|0]*3 + (m%3));
+// forward map C-frame -> V-frame: sigma(f) = M^-1 * normal(f) = sigmainv
+export const fwdMap = (moves, rot) => moves.map(m => rot.sigmainv[(m/3)|0]*3 + (m%3));
+// back-map a solution of the rotated view to a solution of C: the inverse permutation
+export const backMap = (moves, rot) => moves.map(m => rot.sigma[(m/3)|0]*3 + (m%3));
 
 export const FACES = 'URFDLB';
