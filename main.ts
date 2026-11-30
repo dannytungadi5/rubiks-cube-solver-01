@@ -1,23 +1,26 @@
-// rubiks-cube-solver-01 entry: Kociemba two-phase (cube.mjs / twophase.mjs, cubejs 1.3.2, MIT — see NOTICE) driven
-// harder than the house baseline: instead of the first solution of one view, each cube is searched in four views —
-// the cube itself, its inverse, its left-right mirror and the mirror's inverse — with a fixed node budget per view,
-// and the shortest solution found in any view is the answer. Deterministic: the search counts nodes, never the
-// clock, so two runs write the same bytes.
+// rubiks-cube-solver-01 entry v2: Kociemba two-phase (cube.mjs / twophase.mjs, cubejs 1.3.2, MIT — see NOTICE)
+// searched in 96 exact views of each cube: the 24 whole-cube rotations (views.mjs: cubie-level rotation
+// transforms built from 3D geometry) times the cube itself, its inverse, its left-right mirror and the
+// mirror's inverse. Every view is an exact symmetry, so a solution of any view maps back to a solution of
+// the cube; the shortest solution found in any view within a fixed per-view node budget is the answer.
+// Deterministic: the search counts nodes, never the clock, so two runs write the same bytes.
 //
 // The inverse view: if moves M solve the inverse cube, the inverse of M solves the cube. The mirror view: the
 // cube's left-right mirror image (its facelet string mirrored and the R/L colours relabelled, keeping the centres
 // fixed); a move mirrors by swapping R<->L and reversing quarter turns, and if M solves the mirror, its mirror
-// solves the cube. Both are exact symmetries, so every answer is checked against the cube before it is written.
+// solves the cube. The rotation views: conjugating the cube by a rotation R (R then C then R^-1) relabels the
+// faces; a move in the rotated frame is the same turn of the rotated face in the original frame.
 
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Cube, moveName } from './cube.mjs';
 import { initTables, solve } from './twophase.mjs';
+import { ROTS, conjugate, backMap } from './views.mjs';
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-const NODES_PER_VIEW = 20000000;
+const NODES_PER_VIEW = 1400000;
 
 const FLIP = [2, 1, 0, 5, 4, 3, 8, 7, 6];
 
@@ -54,21 +57,22 @@ function inverseCube(c) {
 const inverseMoves = (moves) =>
   moves.slice().reverse().map((m) => ((m / 3) | 0) * 3 + (m % 3 === 0 ? 2 : m % 3 === 2 ? 0 : 1));
 
-/** The views a cube is searched in, each with the map taking a solution of the view back to one of the cube. */
+/** The 96 views a cube is searched in, each with the map taking a solution of the view back to one of the cube. */
 function views(cube) {
-  const inv = inverseCube(cube);
-  const mir = Cube.fromFacelets(mirrorFacelets(cube.toFacelets()));
-  const mirInv = inverseCube(mir);
-  return [
-    { cube, back: (m) => m },
-    { cube: inv, back: (m) => inverseMoves(m) },
-    { cube: mir, back: (m) => m.map(mirrorMove) },
-    { cube: mirInv, back: (m) => inverseMoves(m.map(mirrorMove)) },
-  ];
+  const out = [];
+  for (const rot of ROTS) {
+    const V = conjugate(cube, rot);
+    out.push({ cube: V, back: (m) => backMap(m, rot) });
+    out.push({ cube: inverseCube(V), back: (m) => backMap(inverseMoves(m), rot) });
+    const Vm = Cube.fromFacelets(mirrorFacelets(V.toFacelets()));
+    out.push({ cube: Vm, back: (m) => backMap(m.map(mirrorMove), rot) });
+    out.push({ cube: inverseCube(Vm), back: (m) => backMap(inverseMoves(m.map(mirrorMove)), rot) });
+  }
+  return out;
 }
 
 initTables();
-for (const id of readdirSync(I).sort()) {
+for (const id of readdirSync(I).sort().filter((d) => statSync(join(I, d)).isDirectory())) {
   const cube = Cube.fromFacelets(readFileSync(join(I, id, 'cube.txt'), 'utf8').trim());
   if (cube === null) throw new Error(`${id}/cube.txt names no cube`);
   let best = null;
